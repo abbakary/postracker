@@ -1,6 +1,7 @@
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
+from django.db.models import Q
 import uuid
 
 
@@ -66,6 +67,12 @@ class Customer(models.Model):
             models.Index(fields=["registration_date"], name="idx_cust_reg"),
             models.Index(fields=["last_visit"], name="idx_cust_lastvisit"),
             models.Index(fields=["customer_type"], name="idx_cust_type"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["full_name", "phone", "organization_name", "tax_number"],
+                name="uniq_customer_identity",
+            )
         ]
 
 
@@ -173,23 +180,100 @@ class CustomerNote(models.Model):
         return f'Note for {self.customer.full_name} by {self.created_by.username if self.created_by else "System"}'
 
 
-class InventoryItem(models.Model):
-    name = models.CharField(max_length=128)
-    brand = models.CharField(max_length=64, blank=True, null=True)
-    quantity = models.PositiveIntegerField(default=0)
-    price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+class Brand(models.Model):
+    """Brand model to represent different product brands"""
+    name = models.CharField(max_length=64, unique=True)
+    description = models.TextField(blank=True, null=True)
+    logo = models.ImageField(upload_to='brand_logos/', blank=True, null=True)
+    website = models.URLField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"{self.name} ({self.brand or ''})"
+        return self.name
 
     class Meta:
+        ordering = ['name']
+        indexes = [
+            models.Index(fields=["name"], name="idx_brand_name"),
+            models.Index(fields=["is_active"], name="idx_brand_active"),
+        ]
+
+class InventoryItem(models.Model):
+    """Inventory item that belongs to a specific brand"""
+    name = models.CharField(max_length=128)
+    brand = models.ForeignKey(
+        Brand, 
+        on_delete=models.PROTECT,  # Prevent deletion of brand if items exist
+        related_name="items",
+        help_text="Product brand"
+    )
+    description = models.TextField(blank=True, null=True)
+    quantity = models.PositiveIntegerField(
+        default=0,
+        help_text="Current stock quantity"
+    )
+    price = models.DecimalField(
+        max_digits=10, 
+        decimal_places=2, 
+        default=0,
+        help_text="Selling price per unit"
+    )
+    cost_price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        help_text="Purchase cost per unit"
+    )
+    sku = models.CharField(
+        max_length=64, 
+        unique=True, 
+        blank=True, 
+        null=True,
+        help_text="Stock Keeping Unit"
+    )
+    barcode = models.CharField(
+        max_length=64, 
+        blank=True, 
+        null=True,
+        help_text="Barcode (UPC, EAN, etc.)"
+    )
+    reorder_level = models.PositiveIntegerField(
+        default=5, 
+        help_text="Quantity at which to reorder"
+    )
+    location = models.CharField(
+        max_length=64, 
+        blank=True, 
+        null=True,
+        help_text="Storage location in warehouse"
+    )
+    is_active = models.BooleanField(
+        default=True,
+        help_text="Is this item currently available for sale?"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.brand.name} - {self.name}"
+
+    @property
+    def needs_reorder(self):
+        return self.quantity <= self.reorder_level
+
+    class Meta:
+        ordering = ['brand__name', 'name']
         indexes = [
             models.Index(fields=["name"], name="idx_item_name"),
             models.Index(fields=["brand"], name="idx_item_brand"),
             models.Index(fields=["name", "brand"], name="idx_item_name_brand"),
             models.Index(fields=["created_at"], name="idx_item_created"),
+            models.Index(fields=["sku"], name="idx_item_sku"),
+            models.Index(fields=["barcode"], name="idx_item_barcode"),
         ]
+        unique_together = [['name', 'brand']]
 
 
 def user_avatar_path(instance, filename):

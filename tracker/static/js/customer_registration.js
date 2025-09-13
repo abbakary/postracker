@@ -1,4 +1,46 @@
 document.addEventListener('DOMContentLoaded', function() {
+    // Initialize brand mapping from item name to brand
+    function initializeBrandMapping() {
+        const itemNameSelect = document.getElementById('id_item_name');
+        if (!itemNameSelect) return null;
+        
+        try {
+            const brandsData = itemNameSelect.getAttribute('data-brands');
+            return brandsData ? JSON.parse(brandsData) : {};
+        } catch (e) {
+            console.error('Error parsing brand mapping:', e);
+            return {};
+        }
+    }
+    
+    const brandMapping = initializeBrandMapping();
+    
+    // Update brand dropdown when item is selected
+    function setupBrandUpdate() {
+        const itemNameSelect = document.getElementById('id_item_name');
+        const brandSelect = document.getElementById('id_brand');
+        
+        if (!itemNameSelect || !brandSelect) return;
+        
+        itemNameSelect.addEventListener('change', function() {
+            const selectedItem = this.value;
+            const brandName = brandMapping[selectedItem];
+            
+            if (brandName) {
+                // Find and select the brand in the dropdown
+                for (let i = 0; i < brandSelect.options.length; i++) {
+                    if (brandSelect.options[i].text === brandName) {
+                        brandSelect.selectedIndex = i;
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    
+    // Initialize brand update functionality
+    setupBrandUpdate();
+    
     // Auto-format phone number
     const phoneInput = document.querySelector('input[name="phone"]');
     if (phoneInput) {

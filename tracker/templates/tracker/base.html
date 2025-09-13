@@ -23,7 +23,8 @@
     <!-- Vendor CSS -->
     <link rel="stylesheet" href="{% static 'assets/css/font-awesome.css' %}">
     <link rel="stylesheet" href="{% static 'assets/css/vendors/icofont.css' %}">
-    <link rel="stylesheet" href="{% static 'assets/css/vendors/themify.css' %}">
+    <!-- Themify Icons via CDN to avoid missing local font files -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/themify-icons@1.0.1/css/themify-icons.css">
     <link rel="stylesheet" href="{% static 'assets/css/vendors/flag-icon.css' %}">
     <link rel="stylesheet" href="{% static 'assets/css/vendors/feather-icon.css' %}">
 
@@ -81,13 +82,13 @@
             </div>
           </form>
           <div class="header-logo-wrapper col-auto p-0">
-            <div class="logo-wrapper"> <a href="{% url 'tracker:dashboard' %}"><img class="img-fluid for-light" src="../assets/images/logo/logo_dark.png" alt="logo-light"><img class="img-fluid for-dark" src="../assets/images/logo/logo.png" alt="logo-dark"></a></div>
+            <div class="logo-wrapper"> <a href="{% url 'tracker:dashboard' %}"><img class="img-fluid for-light" src="{% static 'assets/images/logo/logo_dark.png' %}" alt="logo-light"><img class="img-fluid for-dark" src="{% static 'assets/images/logo/logo.png' %}" alt="logo-dark"></a></div>
             <div class="toggle-sidebar"> <i class="status_toggle middle sidebar-toggle" data-feather="align-center"></i></div>
           </div>
           <div class="left-header col-xxl-5 col-xl-6 col-lg-5 col-md-4 col-sm-3 p-0">
             <div> <a class="toggle-sidebar" href="#"> <i class="iconly-Category icli"> </i></a>
               <div class="d-flex align-items-center gap-2 ">
-                <h4 class="f-w-600">Welcome <span style="color: blue;">{{user.username}}</span></h4><img class="mt-0" src="../assets/images/hand.gif" alt="hand-gif">
+                <h4 class="f-w-600">Welcome <span style="color: blue;">{{user.username}}</span></h4><img class="mt-0" src="{% static 'assets/images/hand.gif' %}" alt="hand-gif">
               </div>
             </div>
             <div class="welcome-content d-xl-block d-none"><span class="text-truncate col-12">Here’s what’s happening with your store today. </span></div>
@@ -171,7 +172,7 @@
                               <div class="cart-dropdown notification-all">
                                 <ul>
                                   <li class="pr-0 pl-0 pb-3 pt-3">
-                                    <div class="media"><img class="img-fluid b-r-5 me-3 img-60" src="../assets/images/other-images/receiver-img.jpg" alt="">
+                                    <div class="media"><img class="img-fluid b-r-5 me-3 img-60" src="{% static 'assets/images/other-images/receiver-img.jpg' %}" alt="">
                                       <div class="media-body"><a class="f-light f-w-500" href="../template/product.html">Men Blue T-Shirt</a>
                                         <div class="qty-box"> 
                                           <div class="input-group"> <span class="input-group-prepend">
@@ -288,7 +289,7 @@
                                   </div>
                                 </li>
                                 <li class="pr-0 pl-0 pb-3 pt-3">
-                                  <div class="media"><img class="img-fluid b-r-5 me-3 img-60" src="../assets/images/other-images/receiver-img.jpg" alt="">
+                                  <div class="media"><img class="img-fluid b-r-5 me-3 img-60" src="{% static 'assets/images/other-images/receiver-img.jpg' %}" alt="">
                                     <div class="media-body"><a class="f-light f-w-500" href="../template/product.html">Men Cotton Blend Blue T-Shirt</a>
                                       <div class="qty-box"> 
                                         <div class="input-group"> <span class="input-group-prepend">
@@ -319,10 +320,22 @@
                 </div>
               </li>
               <li class="profile-nav onhover-dropdown"> 
-                <div class="media profile-media"><img class="b-r-10" src="{{ user.profile.photo.url }}" alt="">
+                <div class="media profile-media">
+                  {% if user.profile.photo %}
+                    <img class="b-r-10" src="{{ user.profile.photo.url }}" alt="{{ user.get_full_name|default:user.username }}">
+                  {% else %}
+                    <div class="avatar-placeholder b-r-10" style="width: 40px; height: 40px; background-color: #f0f0f0; border-radius: 5px; display: flex; align-items: center; justify-content: center;">
+                      <span style="font-size: 18px;">{{ user.get_full_name|default:user.username|first|upper }}</span>
+                    </div>
+                  {% endif %}
                   <div class="media-body d-xxl-block d-none box-col-none">
-                    <div class="d-flex align-items-center gap-2"> <span>Alex Mora </span><i class="middle fa fa-angle-down"> </i></div>
-                    <p class="mb-0 font-roboto">Admin</p>
+                    <div class="d-flex align-items-center gap-2">
+                      <span>{{ user.get_full_name|default:user.username }}</span>
+                      <i class="middle fa fa-angle-down"></i>
+                    </div>
+                    <p class="mb-0 font-roboto">
+                      {% if user.is_superuser %}Admin{% elif user.is_staff %}Staff{% else %}User{% endif %}
+                    </p>
                   </div>
                 </div>
                 <ul class="profile-dropdown onhover-show-div">
@@ -349,11 +362,11 @@
       <div class="page-body-wrapper">
         <!-- Page Sidebar Start-->
         <div class="sidebar-wrapper" data-layout="stroke-svg">
-          <div class="logo-wrapper"><a href="{% url 'tracker:dashboard' %}"><img class="img-fluid" src="../assets/images/logo/logo.png" alt=""></a>
+          <div class="logo-wrapper"><a href="{% url 'tracker:dashboard' %}"><img class="img-fluid" src="{% static 'assets/images/logo/logo.png' %}" alt=""></a>
             <div class="back-btn"><i class="fa fa-angle-left"> </i></div>
             <div class="toggle-sidebar"><i class="status_toggle middle sidebar-toggle" data-feather="grid"> </i></div>
           </div>
-          <div class="logo-icon-wrapper"><a href="{% url 'tracker:dashboard' %}"><img class="img-fluid" src="../assets/images/logo/logo-icon.png" alt=""></a></div>
+          <div class="logo-icon-wrapper"><a href="{% url 'tracker:dashboard' %}"><img class="img-fluid" src="{% static 'assets/images/logo/logo-icon.png' %}" alt=""></a></div>
           <nav class="sidebar-main">
             <div class="left-arrow" id="left-arrow"><i data-feather="arrow-left"></i></div>
             <div id="sidebar-menu">
@@ -437,26 +450,13 @@
                     <li><a href="{% url 'tracker:analytics_customer' %}">Customer Analytics</a></li>
                     <li><a href="{% url 'tracker:analytics_service' %}">Service Analytics</a></li>
 
-                    <li><a href="{% url 'tracker:analytics_performance' %}">Performance Metrics</a></li>
+    
                   </ul>
                 </li>
 
-                <!-- Reports -->
-                <li class="sidebar-list">
-                  <i class="fa fa-thumb-tack"></i>
-                  <a class="sidebar-link sidebar-title" href="#">
-                    <svg class="stroke-icon">
-                      <use href="../assets/svg/icon-sprite.svg#stroke-file"></use>
-                    </svg>
-                    <svg class="fill-icon">
-                      <use href="../assets/svg/icon-sprite.svg#fill-file"></use>
-                    </svg>
-                    <span>Reports</span>
-                  </a>
-                  
-                </li>
+              
 
-                <!-- Inventory -->
+                <!-- Reports -->
                 <li class="sidebar-list">
                   <i class="fa fa-thumb-tack"></i>
                   <a class="sidebar-link sidebar-title" href="#">
@@ -466,15 +466,35 @@
                     <svg class="fill-icon">
                       <use href="../assets/svg/icon-sprite.svg#fill-board"></use>
                     </svg>
-                    <span>Inventory</span>
+                    <span>Reports</span>
                   </a>
                   <ul class="sidebar-submenu">
-                    <li><a href="{% url 'tracker:inventory_list' %}">All Items</a></li>
-          
-                    <li><a href="{% url 'tracker:inventory_stock_management' %}">Stock Management</a></li>
-                    
+                    <li><a href="{% url 'tracker:reports' %}?period=daily">Daily Report</a></li>
+                    <li><a href="{% url 'tracker:reports' %}?period=weekly">Weekly Report</a></li>
+                    <li><a href="{% url 'tracker:reports' %}?period=monthly">Monthly Report</a></li>
+                    <li><a href="{% url 'tracker:reports' %}?period=yearly">Yearly Report</a></li>
+
                   </ul>
                 </li>
+                   <!-- Inventory -->
+                   <li class="sidebar-list">
+                    <i class="fa fa-thumb-tack"></i>
+                    <a class="sidebar-link sidebar-title" href="#">
+                      <svg class="stroke-icon">
+                        <use href="../assets/svg/icon-sprite.svg#stroke-board"></use>
+                      </svg>
+                      <svg class="fill-icon">
+                        <use href="../assets/svg/icon-sprite.svg#fill-board"></use>
+                      </svg>
+                      <span>Inventory</span>
+                    </a>
+                    <ul class="sidebar-submenu">
+                      <li><a href="{% url 'tracker:inventory_list' %}">All Items</a></li>
+            
+                      <li><a href="{% url 'tracker:inventory_stock_management' %}">Stock Management</a></li>
+                      
+                    </ul>
+                  </li>
 
                 <!-- System Management -->
                 <li class="sidebar-list">
@@ -1111,9 +1131,8 @@
     <script src="{% static 'assets/js/chart/apex-chart/stock-prices.js' %}"></script>
     <script src="{% static 'assets/js/chart/apex-chart/moment.min.js' %}"></script>
     
-    <!-- ECharts -->
-    <script src="{% static 'assets/js/chart/echart/esl.js' %}"></script>
-    <script src="{% static 'assets/js/chart/echart/config.js' %}"></script>
+    <!-- ECharts (Direct CDN - remove AMD require to avoid 404 on dist/echarts.js) -->
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
     
     <!-- Calendar / Date Picker -->
     <script src="{% static 'assets/js/datepicker/date-picker/datepicker.js' %}"></script>

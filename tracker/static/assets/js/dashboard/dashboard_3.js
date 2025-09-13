@@ -261,8 +261,12 @@ var options = {
       }
     ],
   };
-  var revenuegrowth = new ApexCharts(document.querySelector("#revenuegrowth"), options);
-  revenuegrowth.render();
+  (function(){
+    var el = document.querySelector("#revenuegrowth");
+    if(!el) return; 
+    var revenuegrowth = new ApexCharts(el, options);
+    revenuegrowth.render();
+  })();
   
   //  visitsCharts
   
@@ -330,46 +334,33 @@ var options = {
       show: false,
     }
   };
-  var  visitsCharts = new ApexCharts(document.querySelector("#visitsCharts"), options);
-   visitsCharts.render();
+  (function(){
+    var el = document.querySelector("#visitsCharts");
+    if(!el) return;
+    var visitsCharts = new ApexCharts(el, options);
+    visitsCharts.render();
+  })();
   
-  // echart-polar
-  
-  require([
-    'echarts'
-  ], function (echarts) {
-  
-    var chart = echarts.init(document.getElementById('echart-polar'));
+  // echart-polar (direct usage, no AMD)
+  (function(){
+    if(typeof echarts === 'undefined') return;
+    var el = document.getElementById('echart-polar');
+    if(!el) return;
+    var chart = echarts.init(el);
     chart.setOption({
-      polar: {
-        radius: [30, '80%']
-      },
-      angleAxis: {
-        max: 4,
-        startAngle: 90
-      },
-      radiusAxis: {
-        type: 'category',
-      },
+      polar: { radius: [30, '80%'] },
+      angleAxis: { max: 4, startAngle: 90 },
+      radiusAxis: { type: 'category' },
       tooltip: {},
-      series: {
-        type: 'bar',
+      series: { type: 'bar', coordinateSystem: 'polar',
         data: [
-          {value : 2, itemStyle: { color:'#86909C'},},
-          {value : 2.2, itemStyle: { color:'#FF8367'},},
-          {value : 2.4, itemStyle: { color:'#FFAE1A'},},
-          {value : 3.4, itemStyle: { color:'#006666'},},
+          {value:2, itemStyle:{color:'#86909C'}},
+          {value:2.2, itemStyle:{color:'#FF8367'}},
+          {value:2.4, itemStyle:{color:'#FFAE1A'}},
+          {value:3.4, itemStyle:{color:'#006666'}},
         ],
-        coordinateSystem: 'polar',
-        label: {
-          show: true,
-          position: 'middle',
-          formatter: '{b}: {c}' 
-        }
+        label: { show:true, position:'middle', formatter:'{b}: {c}' }
       }
     });
-    chart.on('click', function (params) { 
-        console.log(params);
-    });
-    window.onresize = chart.resize;
-  });
+    window.addEventListener('resize', function(){ chart.resize(); });
+  })();

@@ -488,7 +488,42 @@
                         <!-- Service-Specific Forms -->
                         {% if step2.intent == 'service' and step3.service_type %}
                           {% if step3.service_type == 'tire_sales' %}
-                            <!-- Tire Sales Form -->
+                            <!-- Tire Sales: Step A - Choose service options -->
+                            <div class="card mb-4 border-warning">
+                              <div class="card-header bg-warning text-dark">
+                                <h6 class="mb-0"><i class="fa fa-list-check me-2"></i>Service Options</h6>
+                              </div>
+                              <div class="card-body">
+                                <div class="row g-3">
+                                  <div class="col-md-3">
+                                    <div class="form-check">
+                                      <input class="form-check-input" type="checkbox" id="ts_install" name="tire_services" value="install">
+                                      <label class="form-check-label" for="ts_install">Install Tires</label>
+                                    </div>
+                                  </div>
+                                  <div class="col-md-3">
+                                    <div class="form-check">
+                                      <input class="form-check-input" type="checkbox" id="ts_balance" name="tire_services" value="balancing">
+                                      <label class="form-check-label" for="ts_balance">Wheel Balancing</label>
+                                    </div>
+                                  </div>
+                                  <div class="col-md-3">
+                                    <div class="form-check">
+                                      <input class="form-check-input" type="checkbox" id="ts_align" name="tire_services" value="alignment">
+                                      <label class="form-check-label" for="ts_align">Wheel Alignment</label>
+                                    </div>
+                                  </div>
+                                  <div class="col-md-3">
+                                    <div class="form-check">
+                                      <input class="form-check-input" type="checkbox" id="ts_dispose" name="tire_services" value="disposal">
+                                      <label class="form-check-label" for="ts_dispose">Old Tire Disposal</label>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            <!-- Tire Sales: Step B - Details (existing) -->
                             <div class="card mb-4 border-warning">
                               <div class="card-header bg-warning text-dark">
                                 <h6 class="mb-0"><i class="fa fa-circle me-2"></i>Tire Sales Details</h6>
@@ -501,15 +536,7 @@
                                         <i class="fa fa-tag me-2 text-warning"></i>
                                         Item Name <span class="text-danger">*</span>
                                       </label>
-                                      <select name="item_name" class="form-select" required>
-                                        <option value="">Select item</option>
-                                        <option value="Air Filter">Air Filter</option>
-                                        <option value="All-Season Tire">All-Season Tire</option>
-                                        <option value="Engine Oil">Engine Oil</option>
-                                        <option value="Spark Plugs">Spark Plugs</option>
-                                        <option value="WE-23">WE-23</option>
-                                        <option value="ne-W34">ne-W34</option>
-                                      </select>
+                                      {{ order_form.item_name }}
                                     </div>
                                   </div>
                                   <div class="col-md-6">
@@ -518,14 +545,7 @@
                                         <i class="fa fa-industry me-2 text-warning"></i>
                                         Brand <span class="text-danger">*</span>
                                       </label>
-                                      <select name="brand" class="form-select" required>
-                                        <option value="">Select brand</option>
-                                        <option value="Castrol">Castrol</option>
-                                        <option value="Mann">Mann</option>
-                                        <option value="Michelin">Michelin</option>
-                                        <option value="NGK">NGK</option>
-                                        <option value="michelin">michelin</option>
-                                      </select>
+                                      {{ order_form.brand }}
                                     </div>
                                   </div>
                                   <div class="col-md-6">
@@ -555,7 +575,49 @@
                               </div>
                             </div>
                           {% elif step3.service_type == 'car_service' %}
-                            <!-- Car Service Form -->
+                            <!-- Car Service: Step A - Choose services -->
+                            <div class="card mb-4 border-success">
+                              <div class="card-header bg-success text-white">
+                                <h6 class="mb-0"><i class="fa fa-list-check me-2"></i>Service Offered</h6>
+                              </div>
+                              <div class="card-body">
+                                <div class="row g-3">
+                                  {% for checkbox in order_form.service_selection %}
+                                  <div class="col-md-4">
+                                    <div class="form-check">
+                                      {{ checkbox.tag }}
+                                      <label class="form-check-label" for="{{ checkbox.id_for_label }}">
+                                        {{ checkbox.choice_label }}
+                                      </label>
+                                    </div>
+                                  </div>
+                                  {% endfor %}
+                                </div>
+                              </div>
+                            </div>
+                            <style>
+                              /* Custom checkbox styling */
+                              .form-check {
+                                padding: 10px;
+                                border: 1px solid #e0e0e0;
+                                border-radius: 6px;
+                                margin-bottom: 8px;
+                                transition: all 0.2s ease;
+                              }
+                              .form-check:hover {
+                                background-color: #f8f9fa;
+                                border-color: #0d6efd;
+                              }
+                              .form-check-input:checked + .form-check-label {
+                                font-weight: 600;
+                                color: #0d6efd;
+                              }
+                              .form-check-input {
+                                margin-top: 0.3em;
+                              }
+                            </style>
+
+                            <!-- Car Service: Step B - Vehicle information -->
                             <div class="card mb-4 border-success">
                               <div class="card-header bg-success text-white">
                                 <h6 class="mb-0"><i class="fa fa-car me-2"></i>Vehicle Information</h6>

@@ -5,18 +5,20 @@ from django.db.models import Count, Avg, Q, Sum, Case, When, F, Value, DecimalFi
 from django.db.models.functions import TruncDate, TruncDay, TruncMonth, Concat
 from django.utils import timezone
 from django.contrib.auth.views import LoginView
-from .forms import ProfileForm, CustomerStep1Form, CustomerStep2Form, CustomerStep3Form, CustomerStep4Form, VehicleForm, OrderForm, CustomerEditForm, SystemSettingsForm
+from .forms import ProfileForm, CustomerStep1Form, CustomerStep2Form, CustomerStep3Form, CustomerStep4Form, VehicleForm, OrderForm, CustomerEditForm, SystemSettingsForm, BrandForm
 from django.urls import reverse
 from django.contrib import messages
 from django.core.cache import cache
 import json
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.models import User, Group
-from .models import Profile, Customer, Order, Vehicle, InventoryItem, CustomerNote
+from django.views.decorators.http import require_http_methods
+from django.views.decorators.csrf import csrf_exempt
+from django.core.exceptions import ValidationError
+from .models import Profile, Customer, Order, Vehicle, InventoryItem, CustomerNote, Brand
 from django.core.paginator import Paginator
 from .utils import add_audit_log, get_audit_logs, clear_audit_logs
 from datetime import datetime, timedelta
-
 
 
 
@@ -204,6 +206,174 @@ def dashboard(request: HttpRequest):
         "trend": {"labels": trend_labels, "values": trend_values},
     }
 
+    # Build sales_chart_json (monthly Orders vs Completed for last 12 months)
+    from django.db.models.functions import TruncMonth
+    last_months = [
+        (today.replace(day=1) - timezone.timedelta(days=1)).replace(day=1)
+    ]
+    # build 11 more months back
+    for _ in range(11):
+        prev = (last_months[-1] - timezone.timedelta(days=1)).replace(day=1)
+        last_months.append(prev)
+    last_months = list(reversed(last_months))
+
+    # Sales history: restrict to tire sales only (type='sales')
+    monthly_total_qs = (
+        Order.objects.filter(type="sales")
+        .annotate(m=TruncMonth("created_at"))
+        .values("m")
+        .annotate(c=Count("id"))
+    )
+    monthly_completed_qs = (
+        Order.objects.filter(type="sales", status="completed")
+        .annotate(m=TruncMonth("completed_at"))
+        .values("m")
+        .annotate(c=Count("id"))
+    )
+    monthly_total_map = {row["m"].date(): row["c"] for row in monthly_total_qs if row["m"]}
+    monthly_completed_map = {row["m"].date(): row["c"] for row in monthly_completed_qs if row["m"]}
+
+    def _month_label(d):
+        return d.strftime("%b %Y")
+
+    sales_chart = {
+        "labels": [_month_label(m) for m in last_months],
+        "total": [monthly_total_map.get(m, 0) for m in last_months],
+        "completed": [monthly_completed_map.get(m, 0) for m in last_months],
+    }
+
+    # Build periodized sales datasets for Sales Chart dropdown
+    # 1) Last Year (monthly): use sales_chart above
+    sales_last_year = sales_chart
+
+    # 2) This Month (daily within current calendar month to date)
+    curr_month_start = today.replace(day=1)
+    curr_days = [curr_month_start + timezone.timedelta(days=i) for i in range((today - curr_month_start).days + 1)]
+
+    daily_total_prev_qs = (
+        Order.objects.filter(type="sales", created_at__date__gte=curr_month_start, created_at__date__lte=today)
+        .annotate(d=TruncDate("created_at"))
+        .values("d")
+        .annotate(c=Count("id"))
+    )
+    daily_completed_prev_qs = (
+        Order.objects.filter(type="sales", status="completed", completed_at__date__gte=curr_month_start, completed_at__date__lte=today)
+        .annotate(d=TruncDate("completed_at"))
+        .values("d")
+        .annotate(c=Count("id"))
+    )
+    daily_total_prev_map = {row["d"]: row["c"] for row in daily_total_prev_qs if row["d"]}
+    daily_completed_prev_map = {row["d"]: row["c"] for row in daily_completed_prev_qs if row["d"]}
+    sales_last_month = {
+        "labels": [d.strftime("%Y-%m-%d") for d in curr_days],
+        "total": [daily_total_prev_map.get(d, 0) for d in curr_days],
+        "completed": [daily_completed_prev_map.get(d, 0) for d in curr_days],
+    }
+
+    # 3) Last Week (last 7 days including today)
+    last_days = [today - timezone.timedelta(days=i) for i in range(6, -1, -1)]
+    daily_total_qs = (
+        Order.objects.filter(type="sales")
+        .annotate(d=TruncDate("created_at"))
+        .values("d")
+        .annotate(c=Count("id"))
+    )
+    daily_completed_qs = (
+        Order.objects.filter(type="sales", status="completed")
+        .annotate(d=TruncDate("completed_at"))
+        .values("d")
+        .annotate(c=Count("id"))
+    )
+    daily_total_map = {row["d"]: row["c"] for row in daily_total_qs if row["d"]}
+    daily_completed_map = {row["d"]: row["c"] for row in daily_completed_qs if row["d"]}
+    sales_last_week = {
+        "labels": [d.strftime("%Y-%m-%d") for d in last_days],
+        "total": [daily_total_map.get(d, 0) for d in last_days],
+        "completed": [daily_completed_map.get(d, 0) for d in last_days],
+    }
+
+    # 4) Today (hourly 0-23)
+    from django.db.models.functions import TruncHour
+    hourly_total_qs = (
+        Order.objects.filter(type="sales", created_at__date=today)
+        .annotate(h=TruncHour("created_at"))
+        .values("h")
+        .annotate(c=Count("id"))
+    )
+    hourly_completed_qs = (
+        Order.objects.filter(type="sales", status="completed", completed_at__date=today)
+        .annotate(h=TruncHour("completed_at"))
+        .values("h")
+        .annotate(c=Count("id"))
+    )
+    hourly_total_map = {row["h"].hour: row["c"] for row in hourly_total_qs if row["h"]}
+    hourly_completed_map = {row["h"].hour: row["c"] for row in hourly_completed_qs if row["h"]}
+    hours = list(range(0,24))
+    sales_today = {
+        "labels": [f"{h:02d}:00" for h in hours],
+        "total": [hourly_total_map.get(h, 0) for h in hours],
+        "completed": [hourly_completed_map.get(h, 0) for h in hours],
+    }
+
+    sales_periods = {
+        "last_year": sales_last_year,
+        "last_month": sales_last_month,
+        "last_week": sales_last_week,
+        "today": sales_today,
+    }
+
+    # Build total_order_spark_json (last 8 days Orders vs Completed)
+    last_days = [today - timezone.timedelta(days=i) for i in range(7, -1, -1)]
+    daily_total_qs = (
+        Order.objects.filter(type="sales")
+        .annotate(d=TruncDate("created_at"))
+        .values("d")
+        .annotate(c=Count("id"))
+    )
+    daily_completed_qs = (
+        Order.objects.filter(type="sales", status="completed")
+        .annotate(d=TruncDate("completed_at"))
+        .values("d")
+        .annotate(c=Count("id"))
+    )
+    daily_total_map = {row["d"]: row["c"] for row in daily_total_qs if row["d"]}
+    daily_completed_map = {row["d"]: row["c"] for row in daily_completed_qs if row["d"]}
+    total_order_spark = {
+        "labels": [d.strftime("%Y-%m-%d") for d in last_days],
+        "total": [daily_total_map.get(d, 0) for d in last_days],
+        "completed": [daily_completed_map.get(d, 0) for d in last_days],
+    }
+
+    # Build top_orders_json (top customers by orders per period)
+    def _period_range(name):
+        if name == "today":
+            start = today
+            end = today
+        elif name == "yesterday":
+            start = today - timezone.timedelta(days=1)
+            end = start
+        elif name == "last_week":
+            start = today - timezone.timedelta(days=6)
+            end = today
+        else:  # last_month
+            start = (today.replace(day=1) - timezone.timedelta(days=1)).replace(day=1)
+            # end is last day of previous month
+            end = today.replace(day=1) - timezone.timedelta(days=1)
+        return start, end
+
+    top_orders_json_data = {}
+    for p in ["today", "yesterday", "last_week", "last_month"]:
+        start, end = _period_range(p)
+        qs = (
+            Order.objects.filter(created_at__date__gte=start, created_at__date__lte=end)
+            .values("customer__full_name")
+            .annotate(c=Count("id"))
+            .order_by("-c")[:5]
+        )
+        labels = [row["customer__full_name"] or "Unknown" for row in qs]
+        values = [row["c"] for row in qs]
+        top_orders_json_data[p] = {"labels": labels, "values": values}
+
     # Get user's profile image
     try:
         profile = request.user.profile
@@ -235,7 +405,12 @@ def dashboard(request: HttpRequest):
             "overdue_inventory": overdue_inventory,
             "overdue_threshold": OVERDUE_THRESHOLD,
             "top_clients": top_clients,
-            "profile_image": profile_image,  # Add profile image to context
+            "profile_image": profile_image,
+            # New JSON payloads for standalone dashboard template
+            "sales_chart_json": json.dumps(sales_chart),
+            "sales_chart_periods_json": json.dumps(sales_periods),
+            "total_order_spark_json": json.dumps(total_order_spark),
+            "top_orders_json": json.dumps(top_orders_json_data),
         },
     )
 
@@ -341,11 +516,54 @@ def customer_detail(request: HttpRequest, pk: int):
     c = get_object_or_404(Customer, pk=pk)
     vehicles = c.vehicles.all()
     orders = c.orders.order_by("-created_at")[:20]
+
+    # Charts: last 6 months order trend and status distribution
+    from django.db.models import Count
+    from django.db.models.functions import TruncMonth
+    from calendar import month_abbr
+
+    today = timezone.localdate().replace(day=1)
+    months = []
+    m_ptr = today
+    for _ in range(6):
+        months.append(m_ptr)
+        # move back one month safely
+        prev = (m_ptr - timezone.timedelta(days=1)).replace(day=1)
+        m_ptr = prev
+    months = list(reversed(months))
+
+    month_counts_qs = (
+        Order.objects.filter(customer=c)
+        .annotate(m=TruncMonth("created_at"))
+        .values("m")
+        .annotate(c=Count("id"))
+    )
+    month_map = {row["m"].date(): row["c"] for row in month_counts_qs if row["m"]}
+    cd_trend = {
+        "labels": [f"{month_abbr[m.month]} {m.year}" for m in months],
+        "values": [month_map.get(m, 0) for m in months],
+    }
+
+    status_qs = (
+        Order.objects.filter(customer=c)
+        .values("status")
+        .annotate(c=Count("id"))
+    )
+    status_labels = []
+    status_values = []
+    for row in status_qs:
+        label = (row["status"] or "").replace("_", " ").title()
+        status_labels.append(label or "Unknown")
+        status_values.append(row["c"])
+    cd_status = {"labels": status_labels, "values": status_values}
+
     return render(request, "tracker/customer_detail.html", {
         'customer': c,
         'vehicles': vehicles,
         'orders': orders,
         'page_title': c.full_name,
+        'cd_trend': json.dumps(cd_trend),
+        'cd_status': json.dumps(cd_status),
     })
 
 
@@ -514,24 +732,35 @@ def customer_register(request: HttpRequest):
                     brand = request.POST.get("brand")
                     quantity = request.POST.get("quantity")
                     tire_type = request.POST.get("tire_type")
+                    # Optional tire service add-ons
+                    tire_services = request.POST.getlist("tire_services") or []
                     
                     if item_name and brand and quantity:
                         # Check inventory
                         inv_check_ok = True
                         qty_int = int(quantity)
-                        item = InventoryItem.objects.filter(name=item_name, brand=brand).first()
-                        if not item:
-                            messages.error(request, 'Item not found in inventory')
+                        
+                        # First try to find brand by name
+                        brand_obj = Brand.objects.filter(name=brand).first()
+                        if not brand_obj:
+                            messages.error(request, f'Brand "{brand}" not found')
                             inv_check_ok = False
-                        elif item.quantity < qty_int:
-                            messages.error(request, f'Only {item.quantity} in stock for {item_name} ({brand})')
-                            inv_check_ok = False
+                        else:
+                            # Now filter by brand object
+                            item = InventoryItem.objects.filter(name=item_name, brand=brand_obj).first()
+                            if not item:
+                                messages.error(request, f'Item "{item_name}" not found for brand "{brand}" in inventory')
+                                inv_check_ok = False
+                            elif item.quantity < qty_int:
+                                messages.error(request, f'Only {item.quantity} in stock for {item_name} ({brand})')
+                                inv_check_ok = False
                         
                         if not inv_check_ok:
                             context = {"step": 4, "form": form}
                             context.update({"step1": step1_data, "step2": step2_data, "step3": step3_data})
                             return render(request, "tracker/customer_register.html", context)
                         
+                        desc_addons = (", addons: " + ", ".join(tire_services)) if tire_services else ""
                         o = Order.objects.create(
                             customer=c,
                             vehicle=v,
@@ -541,7 +770,7 @@ def customer_register(request: HttpRequest):
                             quantity=qty_int,
                             tire_type=tire_type,
                             status="created",
-                            description=f"Tire Sales: {item_name} ({brand}) - {tire_type}"
+                            description=f"Tire Sales: {item_name} ({brand}) - {tire_type}{desc_addons}"
                         )
                         
                         # Adjust inventory
@@ -550,12 +779,15 @@ def customer_register(request: HttpRequest):
                         
                 elif intent == "service" and service_type == "car_service":
                     # Car service order
+                    # Persist selected service checkboxes from order_form (if any)
+                    selected_svcs = request.POST.getlist('service_selection') or []
+                    desc_svcs = (", services: " + ", ".join(selected_svcs)) if selected_svcs else ""
                     o = Order.objects.create(
                         customer=c,
                         vehicle=v,
                         type="service",
                         status="created",
-                        description="Car Service"
+                        description=f"Car Service{desc_svcs}"
                     )
                     
                 elif intent == "inquiry":
@@ -670,6 +902,11 @@ def customer_groups(request: HttpRequest):
     from django.db.models import Count, Sum, Avg, Max, Min, Q, F
     from django.db.models.functions import TruncMonth, TruncWeek
     from datetime import datetime, timedelta
+    # Optional server-side chart generation (matplotlib may be unavailable in some envs)
+    try:
+        from tracker.utils.chart_utils import generate_monthly_trend_chart
+    except Exception:
+        generate_monthly_trend_chart = None
     
     # Get filter parameters
     selected_group = request.GET.get('group', 'all')
@@ -798,7 +1035,11 @@ def customer_groups(request: HttpRequest):
     
     # Monthly trends for charts
     monthly_trends = {}
+    monthly_charts = {}
+    monthly_chart_data = {}
+    
     for customer_type, display_name in Customer.TYPE_CHOICES:
+        # Get monthly order data
         monthly_data = (Order.objects
                        .filter(customer__customer_type=customer_type, created_at__date__gte=start_date)
                        .annotate(month=TruncMonth('created_at'))
@@ -809,10 +1050,29 @@ def customer_groups(request: HttpRequest):
                        )
                        .order_by('month'))
         
+        # Convert QuerySet to list of dicts for the template
+        monthly_data_list = list(monthly_data)
+        
+        # Store the raw data
         monthly_trends[customer_type] = {
             'name': display_name,
-            'data': list(monthly_data)
+            'data': monthly_data_list
         }
+        
+        # Prepare light payload for client-side chart (labels + series)
+        if monthly_data_list:
+            labels = [d['month'].strftime('%b %Y') if hasattr(d['month'], 'strftime') else str(d['month']) for d in monthly_data_list]
+            series = [int(d.get('orders') or 0) for d in monthly_data_list]
+            monthly_chart_data[customer_type] = {'labels': labels, 'series': series, 'title': f"{display_name} - Monthly Order Trends"}
+        
+        # Generate the chart image (if generator available)
+        if monthly_data_list and callable(generate_monthly_trend_chart):
+            chart_title = f"{display_name} - Monthly Order Trends"
+            chart_image = generate_monthly_trend_chart(
+                monthly_data_list,
+                title=chart_title
+            )
+            monthly_charts[customer_type] = chart_image
     
     context = {
         'customer_groups': customer_groups,
@@ -822,6 +1082,8 @@ def customer_groups(request: HttpRequest):
         'sort_by': sort_by,
         'detailed_customers': detailed_customers,
         'monthly_trends': monthly_trends,
+        'monthly_charts': monthly_charts,
+        'monthly_chart_data': json.dumps(monthly_chart_data),  # Client-side chart payload
         'customer_type_choices': Customer.TYPE_CHOICES,
         'start_date': start_date,
         'end_date': today,
@@ -1435,31 +1697,21 @@ def profile(request: HttpRequest):
             instance=profile_obj,
             user=user
         )
-        
         if form.is_valid():
-            try:
-                form.save(user)
-                messages.success(request, 'Profile updated successfully!')
-                return redirect('tracker:profile')
-            except Exception as e:
-                messages.error(request, f'Error updating profile: {str(e)}')
+            form.save(user)  # Pass the user to the save method
+            messages.success(request, 'Profile updated successfully!')
+            return redirect('tracker:profile')
         else:
             # Add form errors to messages
             for field, errors in form.errors.items():
                 for error in errors:
                     messages.error(request, f"{field.title()}: {error}")
     else:
-        form = ProfileForm(user=user)
-    
-    # Get the user's profile photo URL or use default
-    profile_photo = None
-    if hasattr(user, 'profile') and user.profile.photo:
-        profile_photo = user.profile.photo.url
+        form = ProfileForm(instance=profile_obj, user=user)
     
     return render(request, 'tracker/profile.html', {
         'form': form,
-        'profile': user.profile if hasattr(user, 'profile') else None,
-        'profile_photo': profile_photo,
+        'profile': profile_obj,
         'user': user
     })
 
@@ -1732,15 +1984,245 @@ is_manager = user_passes_test(lambda u: u.is_authenticated and (u.is_superuser o
 
 @login_required
 @is_manager
+@csrf_exempt
+@require_http_methods(["POST"])
+@login_required
+@is_manager
+def create_brand(request):
+    """API endpoint to create a new brand via AJAX"""
+    from django.http import JsonResponse
+    
+    try:
+        data = json.loads(request.body)
+        name = data.get('name', '').strip()
+        
+        if not name:
+            return JsonResponse({'success': False, 'error': 'Brand name is required'}, status=400)
+            
+        # Check if brand already exists (case-insensitive)
+        if Brand.objects.filter(name__iexact=name).exists():
+            return JsonResponse({
+                'success': False, 
+                'error': f'A brand with the name "{name}" already exists.'
+            }, status=400)
+            
+        # Create the brand
+        brand = Brand.objects.create(
+            name=name,
+            description=data.get('description', '').strip(),
+            website=data.get('website', '').strip()
+        )
+        
+        return JsonResponse({
+            'success': True,
+            'brand': {
+                'id': brand.id,
+                'name': brand.name,
+                'description': brand.description or '',
+                'website': brand.website or ''
+            }
+        })
+        
+    except json.JSONDecodeError:
+        return JsonResponse({'success': False, 'error': 'Invalid JSON data'}, status=400)
+    except Exception as e:
+        return JsonResponse({'success': False, 'error': str(e)}, status=500)
+
+
+@login_required
+@is_manager
+def inventory_low_stock(request: HttpRequest):
+    """View for displaying inventory items that are low in stock"""
+    from .models import InventoryItem
+    from django.db.models import Q, F, Sum, ExpressionWrapper, FloatField
+    
+    # Get threshold from query params or use default (items at or below reorder level)
+    threshold = request.GET.get('threshold')
+    try:
+        threshold = int(threshold) if threshold else None
+    except (ValueError, TypeError):
+        threshold = None
+    
+    # Get low stock items
+    if threshold is not None:
+        # Use custom threshold from query params
+        low_stock_items = InventoryItem.objects.filter(
+            quantity__lte=threshold,
+            is_active=True
+        )
+    else:
+        # Use reorder level if no custom threshold provided
+        low_stock_items = InventoryItem.objects.filter(
+            quantity__lte=F('reorder_level'),
+            is_active=True
+        )
+    
+    # Annotate with total value
+    low_stock_items = low_stock_items.annotate(
+        total_value=ExpressionWrapper(
+            F('price') * F('quantity'),
+            output_field=FloatField()
+        )
+    ).order_by('quantity')
+    
+    # Calculate summary stats
+    summary = {
+        'total_items': low_stock_items.count(),
+        'total_quantity': low_stock_items.aggregate(total=Sum('quantity'))['total'] or 0,
+        'total_value': low_stock_items.aggregate(total=Sum(F('price') * F('quantity')))['total'] or 0,
+    }
+    
+    # Get items that are completely out of stock
+    out_of_stock = low_stock_items.filter(quantity=0)
+    
+    context = {
+        'items': low_stock_items,
+        'out_of_stock': out_of_stock,
+        'summary': summary,
+        'threshold': threshold,
+    }
+    
+    return render(request, 'tracker/inventory_low_stock.html', context)
+
+@login_required
+@is_manager
+def inventory_stock_management(request: HttpRequest):
+    """View for managing inventory stock levels and adjustments"""
+    from .models import InventoryItem, InventoryAdjustment
+    from .forms import InventoryAdjustmentForm
+    from django.db.models import Sum, F, ExpressionWrapper, FloatField
+    from django.db.models.functions import Coalesce
+    from django.shortcuts import render, redirect
+    from django.contrib import messages
+    
+    # Get all active inventory items with current stock levels
+    items = InventoryItem.objects.filter(is_active=True).order_by('name')
+    
+    # Calculate total value for each item
+    items = items.annotate(
+        total_value=ExpressionWrapper(
+            F('price') * F('quantity'),
+            output_field=FloatField()
+        )
+    )
+    
+    # Handle stock adjustment form submission
+    if request.method == 'POST':
+        form = InventoryAdjustmentForm(request.POST)
+        if form.is_valid():
+            adjustment = form.save(commit=False)
+            adjustment.user = request.user
+            adjustment.save()
+            
+            # Update the inventory item quantity
+            item = adjustment.item
+            if adjustment.adjustment_type == 'add':
+                item.quantity += adjustment.quantity
+            else:
+                item.quantity = max(0, item.quantity - adjustment.quantity)  # Prevent negative quantities
+            item.save()
+            
+            messages.success(request, f'Stock level updated for {item.name}')
+            return redirect('tracker:inventory_stock_management')
+    else:
+        form = InventoryAdjustmentForm()
+    
+    # Get recent adjustments
+    recent_adjustments = InventoryAdjustment.objects.select_related('item', 'user').order_by('-date')[:10]
+    
+    # Calculate inventory summary
+    summary = {
+        'total_items': items.count(),
+        'total_quantity': items.aggregate(total=Sum('quantity'))['total'] or 0,
+        'total_value': items.aggregate(total=Sum(F('price') * F('quantity')))['total'] or 0,
+        'low_stock_count': items.filter(quantity__lte=F('reorder_level')).count(),
+    }
+    
+    return render(request, 'tracker/inventory_stock_management.html', {
+        'items': items,
+        'form': form,
+        'recent_adjustments': recent_adjustments,
+        'summary': summary,
+    })
+
+
+@login_required
+@is_manager
 def inventory_list(request: HttpRequest):
-    q = request.GET.get('q','').strip()
-    qs = InventoryItem.objects.all().order_by('-created_at')
+    # Get search parameters
+    q = request.GET.get('q', '').strip()
+    brand_filter = request.GET.get('brand', '').strip()
+    
+    # Start with base queryset - only fetch necessary fields for the list view
+    qs = InventoryItem.objects.select_related('brand').only(
+        'name', 'description', 'quantity', 'price', 'cost_price', 'sku', 'barcode',
+        'reorder_level', 'is_active', 'created_at', 'brand__name'
+    ).order_by('-created_at')
+    
+    # Apply search filter if provided
     if q:
-        qs = qs.filter(name__icontains=q)
-    paginator = Paginator(qs, 20)
-    page = request.GET.get('page')
-    items = paginator.get_page(page)
-    return render(request, 'tracker/inventory_list.html', { 'items': items, 'q': q })
+        qs = qs.filter(
+            Q(name__icontains=q) |
+            Q(description__icontains=q) |
+            Q(sku__icontains=q) |
+            Q(barcode__icontains=q) |
+            Q(brand__name__icontains=q)
+        )
+    
+    # Apply brand filter if provided
+    if brand_filter:
+        try:
+            brand_id = int(brand_filter)
+            qs = qs.filter(brand_id=brand_id)
+        except (ValueError, TypeError):
+            # Invalid brand ID, ignore the filter
+            pass
+    
+    # Get distinct active brands for filter dropdown
+    # Cache this queryset since it's used in the template
+    from django.core.cache import cache
+    cache_key = 'active_brands_list'
+    brands = cache.get(cache_key)
+    
+    if brands is None:
+        brands = list(Brand.objects.filter(is_active=True).order_by('name').values('id', 'name'))
+        # Cache for 1 hour
+        cache.set(cache_key, brands, 3600)
+    
+    # Paginate results
+    items_per_page = 20
+    paginator = Paginator(qs, items_per_page)
+    
+    # Get current page from request
+    page_number = request.GET.get('page')
+    try:
+        page_number = int(page_number) if page_number and page_number.isdigit() else 1
+        items = paginator.page(page_number)
+    except (ValueError, EmptyPage):
+        # If page is not an integer or out of range, deliver first page
+        items = paginator.page(1)
+    
+    # Calculate range of items being displayed
+    start_index = (items.number - 1) * items_per_page + 1
+    end_index = min(start_index + items_per_page - 1, paginator.count)
+    
+    context = {
+        'items': items,
+        'q': q,
+        'brands': brands,
+        'selected_brand': brand_filter,
+        'total_items': paginator.count,
+        'start_index': start_index,
+        'end_index': end_index,
+    }
+    
+    # Add HTTP headers for caching
+    response = render(request, 'tracker/inventory_list.html', context)
+    response['Cache-Control'] = 'no-cache, no-store, must-revalidate'  # Prevent caching
+    response['Pragma'] = 'no-cache'  # HTTP 1.0
+    response['Expires'] = '0'  # Proxies
+    
+    return response
 
 @login_required
 @is_manager
@@ -2020,9 +2502,9 @@ def customers_quick_create(request: HttpRequest):
             if not full_name or not phone:
                 return JsonResponse({'success': False, 'message': 'Name and phone are required'})
 
-            # Check if customer with this phone already exists
-            if Customer.objects.filter(phone=phone).exists():
-                return JsonResponse({'success': False, 'message': 'Customer with this phone number already exists'})
+            # Check duplicates (exact match, minimal fields for quick create)
+            if Customer.objects.filter(full_name=full_name, phone=phone).exists():
+                return JsonResponse({'success': False, 'message': 'A customer with this full name and phone already exists'})
 
             # Create customer
             customer = Customer.objects.create(
@@ -2457,79 +2939,212 @@ def backup_restore(request: HttpRequest):
 # ---------------------------
 # Analytics Sub-Pages
 # ---------------------------
-@login_required
-def analytics_customer(request: HttpRequest):
-    """Customer analytics page"""
-    return render(request, 'tracker/analytics_customer.html', {
-        'page_title': 'Customer Analytics',
-        'today': timezone.localdate(),
-    })
-
-@login_required
-def analytics_service(request: HttpRequest):
-    """Service analytics page"""
-    return render(request, 'tracker/analytics_service.html', {
-        'page_title': 'Service Analytics',
-        'today': timezone.localdate(),
-    })
-
-@login_required
-def analytics_revenue(request: HttpRequest):
-    """Revenue analytics page"""
-    return render(request, 'tracker/analytics_revenue.html', {
-        'page_title': 'Revenue Analytics',
-        'today': timezone.localdate(),
-    })
 
 @login_required
 def analytics_performance(request: HttpRequest):
-    """Performance metrics page"""
-    return render(request, 'tracker/analytics_performance.html', {
-        'page_title': 'Performance Metrics',
-        'today': timezone.localdate(),
-    })
+    """Temporary stub view to satisfy URL mapping; can be expanded later."""
+    # Reuse the main analytics view output for now
+    return analytics(request)
 
-
-# ---------------------------
-# Inventory Sub-Pages
-# ---------------------------
 @login_required
-def inventory_stock_management(request: HttpRequest):
-    """Stock management page with live inventory data and summaries"""
-    from django.db.models import Sum, F, DecimalField, ExpressionWrapper
-    items_qs = InventoryItem.objects.all().annotate(total_value=ExpressionWrapper(F('quantity') * F('price'), output_field=DecimalField(max_digits=14, decimal_places=2))).order_by('name', 'brand')
-    low_threshold = 5
-    totals = items_qs.aggregate(
-        total_skus=Count('id'),
-        total_quantity=Sum('quantity'),
-        total_value=Sum(ExpressionWrapper(F('quantity') * F('price'), output_field=DecimalField(max_digits=14, decimal_places=2)))
+def analytics_customer(request: HttpRequest):
+    """Customer analytics page with period filters and charts"""
+    # Filters: from/to or period
+    f_from = request.GET.get("from")
+    f_to = request.GET.get("to")
+    period = request.GET.get("period", "")
+    today = timezone.localdate()
+    if (not f_from or not f_to) and period:
+        if period == "daily":
+            f_from = f_from or today.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == "weekly":
+            start = today - timezone.timedelta(days=6)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == "yearly":
+            start = today.replace(month=1, day=1)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        else:  # monthly default (last 30 days)
+            start = today - timezone.timedelta(days=29)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+
+    qs = Customer.objects.all()
+    if f_from:
+        try:
+            qs = qs.filter(registration_date__date__gte=f_from)
+        except Exception:
+            pass
+    if f_to:
+        try:
+            qs = qs.filter(registration_date__date__lte=f_to)
+        except Exception:
+            pass
+
+    # KPIs
+    totals = {
+        "new_customers": qs.count(),
+        "total_customers": Customer.objects.count(),
+        "with_email": qs.exclude(email__isnull=True).exclude(email="").count(),
+        "with_phone": qs.exclude(phone__isnull=True).exclude(phone="").count(),
+    }
+
+    # Trend of new customers
+    trend_map = {
+        row["day"]: row["c"]
+        for row in qs.annotate(day=TruncDate("registration_date")).values("day").annotate(c=Count("id"))
+    }
+    labels = []
+    values = []
+    if f_from and f_to:
+        try:
+            from datetime import date, timedelta
+            start = date.fromisoformat(f_from)
+            end = date.fromisoformat(f_to)
+            if start > end:
+                start, end = end, start
+            days = (end - start).days
+            for i in range(days + 1):
+                d = start + timedelta(days=i)
+                labels.append(d.isoformat())
+                values.append(trend_map.get(d, 0))
+        except Exception:
+            pass
+    if not labels:
+        # Build a minimal range to avoid empty charts
+        if trend_map:
+            for d, c in sorted(trend_map.items()):
+                labels.append(d.isoformat() if hasattr(d, "isoformat") else str(d))
+                values.append(c)
+        else:
+            # Default to last 7 days placeholders
+            from datetime import date, timedelta
+            end = today
+            start = end - timedelta(days=6)
+            for i in range(7):
+                d = start + timedelta(days=i)
+                labels.append(d.isoformat())
+                values.append(0)
+
+    # By type distribution
+    type_counts = {row["customer_type"]: row["c"] for row in qs.values("customer_type").annotate(c=Count("id"))}
+
+    # Top customers by visits and spend (overall, not only period-limited)
+    from django.db.models import Max
+    top_customers = (
+        Customer.objects.annotate(order_count=Count("orders"), latest_order_date=Max("orders__created_at"))
+        .filter(order_count__gt=0)
+        .order_by("-order_count")[:10]
     )
-    low_stock_count = items_qs.filter(quantity__gt=0, quantity__lte=low_threshold).count()
-    out_of_stock_count = items_qs.filter(quantity=0).count()
-    return render(request, 'tracker/inventory_stock_management.html', {
-        'page_title': 'Stock Management',
-        'today': timezone.localdate(),
-        'items': list(items_qs),
-        'low_threshold': low_threshold,
-        'low_stock_count': low_stock_count,
-        'out_of_stock_count': out_of_stock_count,
-        'total_skus': totals.get('total_skus') or 0,
-        'total_quantity': totals.get('total_quantity') or 0,
-        'total_value': totals.get('total_value') or 0,
-    })
+
+    charts = {
+        "trend": {"labels": labels, "values": values},
+        "types": {
+            "labels": [
+                "Government",
+                "NGO",
+                "Private Company",
+                "Personal",
+                "Bodaboda",
+            ],
+            "values": [
+                type_counts.get("government", 0),
+                type_counts.get("ngo", 0),
+                type_counts.get("company", 0),
+                type_counts.get("personal", 0),
+                type_counts.get("bodaboda", 0),
+            ],
+        },
+    }
+
+    return render(
+        request,
+        "tracker/analytics_customer.html",
+        {
+            "page_title": "Customer Analytics",
+            "period": period or ("monthly" if not f_from and not f_to else "custom"),
+            "export_from": f_from or (labels[0] if labels else ""),
+            "export_to": f_to or (labels[-1] if labels else ""),
+            "charts_json": json.dumps(charts),
+            "totals": totals,
+            "top_customers": top_customers,
+            "today": timezone.localdate(),
+        },
+    )
 
 @login_required
-def inventory_low_stock(request: HttpRequest):
-    """Low stock alerts page"""
-    return render(request, 'tracker/inventory_low_stock.html', {
-        'page_title': 'Low Stock Alerts',
-        'today': timezone.localdate(),
-    })
+def analytics_service(request: HttpRequest):
+    """Service analytics focused on app categories: Tire Sales, Car Service, Inquiries."""
+    f_from = request.GET.get("from")
+    f_to = request.GET.get("to")
+    period = request.GET.get("period", "")
+    today = timezone.localdate()
 
-@login_required
-def inventory_suppliers(request: HttpRequest):
-    """Suppliers management page"""
-    return render(request, 'tracker/inventory_suppliers.html', {
-        'page_title': 'Suppliers',
-        'today': timezone.localdate(),
-    })
+    # Resolve period shortcuts into dates
+    if (not f_from or not f_to) and period:
+        if period == "daily":
+            f_from = f_from or today.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == "weekly":
+            start = today - timezone.timedelta(days=6)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        elif period == "yearly":
+            start = today.replace(month=1, day=1)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+        else:  # monthly default (last 30 days)
+            start = today - timezone.timedelta(days=29)
+            f_from = f_from or start.isoformat()
+            f_to = f_to or today.isoformat()
+
+    qs = Order.objects.all()
+    if f_from:
+        try:
+            qs = qs.filter(created_at__date__gte=f_from)
+        except Exception:
+            pass
+    if f_to:
+        try:
+            qs = qs.filter(created_at__date__lte=f_to)
+        except Exception:
+            pass
+
+    # Overall counts by type and status
+    by_type = {row["type"]: row["c"] for row in qs.values("type").annotate(c=Count("id"))}
+    by_status = {row["status"]: row["c"] for row in qs.values("status").annotate(c=Count("id"))}
+
+    # Status by app (type)
+    status_by_app_map = {
+        (row["type"], row["status"]): row["c"]
+        for row in qs.values("type", "status").annotate(c=Count("id"))
+    }
+
+    # Trend by day and type (multi-series)
+    trend_qs = (
+        qs.annotate(day=TruncDate("created_at"))
+        .values("day", "type")
+        .annotate(c=Count("id"))
+    )
+    trend_map = {(row["day"], row["type"]): row["c"] for row in trend_qs}
+
+    labels = []
+    # Build date labels from f_from..f_to (reliable given period defaults above)
+    if f_from and f_to:
+        try:
+            from datetime import date, timedelta
+            start = date.fromisoformat(f_from)
+            end = date.fromisoformat(f_to)
+            days = (end - start).days
+            for i in range(days + 1):
+                d = start + timedelta(days=i)
+                labels.append(d.isoformat())
+        except Exception:
+            pass
+    # Fallback to sorted keys if parsing failed
+    if not labels and trend_map:
+        days_sorted = sorted({k[0] for k in trend_map.keys()})
+        for day in days_sorted:
+            labels.append(day.isoformat() if hasattr(day, 'isoformat') else str(day))

@@ -31,11 +31,13 @@ urlpatterns = [
     path("analytics/", views.analytics, name="analytics"),
     path("analytics/customer/", views.analytics_customer, name="analytics_customer"),
     path("analytics/service/", views.analytics_service, name="analytics_service"),
-    path("analytics/revenue/", views.analytics_revenue, name="analytics_revenue"),
-    path("analytics/performance/", views.analytics_performance, name="analytics_performance"),
+
+    # Temporarily route performance analytics to the main analytics page until the view is implemented
+   
 
     # Reports
     path("reports/", views.reports, name="reports"),
+    path("reports/advanced/", views.reports_advanced, name="reports_advanced"),
     path("reports/export/", views.reports_export, name="reports_export"),
 
     # Inquiry management
@@ -51,7 +53,7 @@ urlpatterns = [
     path("inventory/<int:pk>/delete/", views.inventory_delete, name="inventory_delete"),
     path("inventory/stock-management/", views.inventory_stock_management, name="inventory_stock_management"),
     path("inventory/low-stock/", views.inventory_low_stock, name="inventory_low_stock"),
-    path("inventory/suppliers/", views.inventory_suppliers, name="inventory_suppliers"),
+
 
     # Admin-only Organization Management
     path("organization/", views.organization_management, name="organization"),
@@ -81,6 +83,7 @@ urlpatterns = [
     path("api/inventory/items/", views.api_inventory_items, name="api_inventory_items"),
     path("api/inventory/brands/", views.api_inventory_brands, name="api_inventory_brands"),
     path("api/inventory/stock/", views.api_inventory_stock, name="api_inventory_stock"),
+    path("api/brands/create/", views.create_brand, name="api_create_brand"),
     path("api/customers/<int:customer_id>/vehicles/", views.api_customer_vehicles, name="api_customer_vehicles"),
     path("api/notifications/summary/", views.api_notifications_summary, name="api_notifications_summary"),
 ]
